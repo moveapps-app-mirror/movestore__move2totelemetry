@@ -6,14 +6,21 @@ library("dplyr")
 # input: move2_loc - output: telemetry.list
 # data <- readRDS("./data/raw/input1.rds")
 rFunction = function(data) {
-  # needed columns: individual.local.identifier (or tag.local.identifier), timestamp, location.long and location.lat
+  # as.telemetry() needs individual.local.identifier (or tag.local.identifier),
+  # timestamp, location.long and location.lat.
   data <- mt_as_event_attribute(data, names(mt_track_data(data)))
-  data <- dplyr::mutate(data, location.long=sf::st_coordinates(data)[,1],
-                        location.lat=sf::st_coordinates(data)[,2])
+  
+  # Ensure lat/lon are in 4326, even if input data are projected.
+  # as.telemetry() derives x/y from these lat/lon values in the input's CRS
+  ll <- sf::st_coordinates(sf::st_transform(data, 4326))
+  data <- dplyr::mutate(data, location.long = ll[, 1], location.lat = ll[, 2])
   
   mv2df <- data.frame(data)
-  ## as.telemetry expects the track id to be called "individual.local.identifier" this is a quick fix, it might need some more thought to it to make it nicer. HOPE THIS IS FIXED ONCE ctmm INTEGRATES READING IN move2
-  # fix: idtrack colum gets the prefix "track_id_", individual.local.identifier gets the sufix "_original" to manain this original infomation
+
+  # as.telemetry expects the track id to be called "individual.local.identifier"
+  # fix: `track_id` column gets the prefix "track_id_",
+  # `individual.local.identifier` gets the sufix "_original" to retain original
+  # info
   id_col <- make.names(mt_track_id_column(data))
   new_name <- tail(make.names(c(colnames(mv2df), paste0("track_id_", id_col)), unique = TRUE), 1)
   colnames(mv2df)[colnames(mv2df) == id_col] <- new_name
@@ -28,12 +35,15 @@ rFunction = function(data) {
     mv2df[[speed_col]][is.na(mv2df$heading)] <- NA
   }
   
-  telem <- as.telemetry(mv2df,
-                        timezone=tz(mt_time(data)),
-                        projection= if(st_is_longlat(data)){NULL}else{projection(data)},
-                        na.rm= "col",
-                        keep=T,
-                        drop=F
-  ) # retains all columns, and is always a list
+  # telemetry object with all columns, returned as list
+  telem <- as.telemetry(
+    mv2df,
+    timezone = tz(mt_time(data)),
+    projection = if (sf::st_is_longlat(data)) NULL else sf::st_crs(data)$proj4string,
+    na.rm = "col",
+    keep = TRUE,
+    drop = FALSE
+  )
+  
   return(telem)
 }
